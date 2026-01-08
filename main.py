@@ -5,15 +5,14 @@ from fastapi import FastAPI
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_community.vectorstores import FAISS
 
-# Load env
 load_dotenv()
 
 if not os.getenv("OPENAI_API_KEY"):
-    raise ValueError("OPENAI_API_KEY not found in .env")
+    raise ValueError("OPENAI_API_KEY missing")
 
 app = FastAPI()
 
-# Load vector store
+# Load vector DB
 embeddings = OpenAIEmbeddings()
 db = FAISS.load_local(
     "vectorstore",
@@ -21,26 +20,24 @@ db = FAISS.load_local(
     allow_dangerous_deserialization=True
 )
 
-retriever = db.as_retriever()
+retriever = db.as_retriever(search_kwargs={"k": 8})
 
 llm = ChatOpenAI(model="gpt-3.5-turbo")
 
 @app.get("/ask")
 def ask(q: str):
-    try:
-        docs = retriever.invoke(q)
+    docs = retriever.invoke(q)
 
-        if not docs:
-            return {
-                "question": q,
-                "answer": "No relevant documents found."
-            }
+    context = "\n\n".join(d.page_content for d in docs)
 
-        context = "\n\n".join(d.page_content for d in docs)
+    prompt = f"""
+You are a policy assistant.
 
-        prompt = f"""
-Answer the question using ONLY the context below.
-If the answer is not in the context, say "I don't know".
+Rules:
+- Use ONLY the facts explicitly written in the context
+- DO NOT calculate, infer, or assume anything
+- If information is missing, say "Not mentioned in the document"
+- Answer in clear bullet points
 
 Context:
 {context}
@@ -49,19 +46,10 @@ Question:
 {q}
 """
 
-        response = llm.invoke(prompt)
 
-        return {
-            "question": q,
-            "answer": response.content
-        }
+    response = llm.invoke(prompt)
 
-    except Exception as e:
-        # THIS will show the real error in terminal
-        print("❌ ERROR INSIDE /ask:", str(e))
-
-        return {
-            "error": "Internal error occurred",
-            "details": str(e)
-        }
-
+    return {
+        "question": q,
+        "answer": response.content
+    }
